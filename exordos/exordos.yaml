@@ -1,0 +1,16 @@
+build:
+  deps:
+  - dst: /opt/nocodb/exordos
+    path:
+      src: .
+  elements:
+  - manifest: manifests/nocodb.yaml.j2
+    images:
+    - name: nocodb
+      format: zst
+      profile: exordos_base
+      script: images/install.sh
+      override:
+        disk_size: 16G
+        memory: 6144
+  - manifest: manifests/nocodb_publication.yaml.j2

@@ -1,0 +1,270 @@
+name: nocodb
+tags:
+- user
+description: No-code platform that turns a database into a collaborative Airtable-style spreadsheet with views, forms, APIs and automations
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: "0.6.8"
+  ecosystem_realm:
+    from_version: "0.6.8"
+  dbaas:
+    from_version: 2.2.4
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    kind: resource
+    link: $core.vs.variables.$realm_ingress_ipv4
+resources:
+  $core.compute.nodes:
+    nocodb_node:
+      name: nocodb
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $nocodb.imports.$var_default_cores:value
+      ram: $nocodb.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 16
+          image: "{{ images.nocodb }}"
+          label: root
+        - size: $core.vs.variables.$nocodb_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    nocodb_realm_public_record:
+      name: nocodb_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags: [user]
+    nocodb_realm_ingress_ipv4:
+      name: nocodb_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    nocodb_realm_public_scheme:
+      name: nocodb_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    nocodb_data_disk_size:
+      name: nocodb_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    nocodb_realm_public_record:
+      name: nocodb_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$nocodb_realm_public_record:uuid
+      value: nocodb
+    nocodb_realm_ingress_ipv4:
+      name: nocodb_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$nocodb_realm_ingress_ipv4:uuid
+      value: $nocodb.imports.$var_realm_ingress_ipv4:value
+    nocodb_realm_public_scheme:
+      name: nocodb_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$nocodb_realm_public_scheme:uuid
+      value: https
+    nocodb_data_disk_size:
+      name: nocodb data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$nocodb_data_disk_size:uuid
+  $core.config.configs:
+    nocodb_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/nocodb/nocodb.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$nocodb_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_nocodb-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # HTTP port the server listens on (read as PORT by src/run/docker.ts)
+          PORT=8080
+          # External domain the app is published on; leave null to use the realm's default address
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Public base URL used in links and redirects: the address the realm publishes (same as EXORDOS_PUBLIC_URL).
+          NC_SITE_URL='{$core.vs.variables.$nocodb_realm_public_scheme:value}://{$core.dns.domains.records.$nocodb_dns:full_name}'
+          # Email of the initial super-admin; if set, NC_ADMIN_PASSWORD must be non-empty, otherwise the process exits.
+          # NC_ADMIN_EMAIL: left unset - the first user to sign up through the UI becomes the super-admin.
+          # (NC_ADMIN_PASSWORD below is generated and ready if a deployer sets NC_ADMIN_EMAIL.)
+          # Trust X-Forwarded-* headers from the realm's load balancer
+          NC_TRUST_PROXY=true
+          # Directory for local attachments and local SQLite base files
+          NC_APP_DATA_DIR=/var/lib/nocodb
+          # Built frontend dist directory, relative to the backend working directory; must contain index.html
+          NC_GUI_DIST_PATH=../nc-gui/.output/public
+          # Switched off (the plan's dependencies): Redis (cache, BullMQ jobs, socket.io adapter, rate limiting).
+          # NC_REDIS_URL: left unset - off without it.
+          # Switched off (the plan's dependencies): S3-compatible object storage for attachments.
+          # NC_S3_BUCKET_NAME: left unset - off without it.
+          # Switched off (the plan's dependencies): SMTP server for outbound email (invites, notifications).
+          # NC_SMTP_HOST: left unset - off without it.
+          # Switched off (the plan's dependencies): Social and SSO login providers (Google, GitHub, OIDC/SAML).
+          # NC_GOOGLE_CLIENT_ID: left unset - off without it.
+          # NC_GITHUB_CLIENT_ID: left unset - off without it.
+          # NC_SSO: left unset - off without it.
+          # Switched off (the plan's dependencies): PostHog product telemetry.
+          NC_DISABLE_TELE=true
+          # Switched off (the plan's dependencies): Sentry error reporting.
+          NC_DISABLE_ERR_REPORTS=true
+          # Switched off (the plan's dependencies): Chatwoot in-app support chat.
+          # CHATWOOT_IDENTITY_KEY: left unset - off without it.
+          # The GUI injects the chatwoot SDK (app.chatwoot.com, baked token) unless the
+          # backend reports disableSupportChat; NC_DISABLE_SUPPORT_CHAT is that switch.
+          NC_DISABLE_SUPPORT_CHAT=true
+          # Switched off: product feed - the backend proxies YouTube/GitHub/nocodb.com
+          # feeds into the sidebar; without this the app reaches out to those by default.
+          NC_DISABLE_PRODUCT_FEED=true
+          NC_DATABASE_URL='postgresql://{$dbaas.types.postgres.instances.$nocodb_postgres.users.$nocodb_postgres_user:name}:{$core.secret.passwords.$nocodb_postgres_password:value}@{$dbaas.types.postgres.instances.$nocodb_postgres:join(ipsv4)}:5432/{$dbaas.types.postgres.instances.$nocodb_postgres.databases.$nocodb_postgres_db:name}'
+          NC_ADMIN_PASSWORD='{$core.secret.passwords.$nocodb_secret_nc_admin_password:value}'
+          NC_AUTH_JWT_SECRET='{$core.secret.passwords.$nocodb_secret_nc_auth_jwt_secret:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$nocodb_realm_public_scheme:value}://{$core.dns.domains.records.$nocodb_dns:full_name}'
+          "
+  $core.em.services:
+    nocodb_nocodb:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: nocodb-nocodb
+      path: /opt/nocodb/exordos/images/run.sh packages/nocodb node dist/bundle.js
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$nocodb_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $nocodb.imports.$core_lb.backend_pools:
+    nocodb_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $nocodb.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$nocodb_node:default_network:ipv4
+        port: 8080
+        weight: 1
+  $core.dns.domains.records:
+    nocodb_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$nocodb_realm_public_record:value
+        address: $core.vs.variables.$nocodb_realm_ingress_ipv4:value
+  $nocodb.imports.$core_lb.vhosts:
+    nocodb_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $nocodb.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$nocodb_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$nocodb_http.routes:
+    nocodb_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$nocodb_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$nocodb_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    nocodb_postgres_password:
+      name: nocodb_postgres_password
+      description: nocodb database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    nocodb_secret_nc_admin_password:
+      name: nocodb_secret_nc_admin_password
+      description: nocodb NC_ADMIN_PASSWORD
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    nocodb_secret_nc_auth_jwt_secret:
+      name: nocodb_secret_nc_auth_jwt_secret
+      description: nocodb NC_AUTH_JWT_SECRET
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    nocodb_postgres:
+      name: nocodb-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $nocodb.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$nocodb_postgres.users:
+    nocodb_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: nocodb_postgres_user
+      password: $core.secret.passwords.$nocodb_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$nocodb_postgres:uuid
+  $dbaas.types.postgres.instances.$nocodb_postgres.databases:
+    nocodb_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: nocodb_postgres_db
+      owner: $dbaas.types.postgres.instances.$nocodb_postgres.users.$nocodb_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$nocodb_postgres:uuid
+exports:
+  var_nocodb_realm_public_record:
+    link: $core.vs.variables.$nocodb_realm_public_record
+  var_nocodb_realm_ingress_ipv4:
+    link: $core.vs.variables.$nocodb_realm_ingress_ipv4
+  var_nocodb_realm_public_scheme:
+    link: $core.vs.variables.$nocodb_realm_public_scheme
+  elementizer_publication_pool_nocodb_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$nocodb_ui_pool
